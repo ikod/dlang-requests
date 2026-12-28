@@ -13,6 +13,7 @@ module requests.rangeadapter;
 
 import std.format;
 import std.range.primitives;
+import std.traits : isNarrowString;
 
 private template rank(R) {
     static if ( isInputRange!R ) {
@@ -38,8 +39,11 @@ private struct Adapter(R) {
     this(R r)
     {
         _r = r;
-        static if ( _rank == 1 && hasLength!R ) {
-            _length = _r.length;
+        static if ( _rank == 1 && (hasLength!R || isNarrowString!R) ) {
+            // Content-Length is the number of bytes front() sends: the whole array
+            // viewed as ubyte[]. It is neither the element count (int[], wstring)
+            // nor the auto-decoded range length (string has no hasLength).
+            _length = (cast(immutable(ubyte)[])_r[0..$]).length;
         }
     }
     immutable(ubyte)[] front()
@@ -150,4 +154,28 @@ unittest {
     auto f = File("README.md", "r");
     auto r = f.byLine();
     ira = makeAdapter(r);
+}
+
+unittest {
+    import std.string : representation;
+
+    // Flat arrays are sent as is, so the length must be the number of bytes
+    // front() returns (this becomes the Content-Length header).
+    void check(R)(R r, long expectedBytes)
+    {
+        auto ira = makeAdapter(r);
+        assert(ira.length == expectedBytes, format("%s: expected length %s, got %s", R.stringof, expectedBytes, ira.length));
+        assert(ira.length == ira.front.length, format("%s: length %s differs from the %s bytes sent", R.stringof, ira.length, ira.front.length));
+    }
+    check("abc", 3);
+    check("кококо", 12);                        // multibyte UTF-8, 6 chars
+    check("abc".dup, 3);                        // char[]
+    check(cast(const(char)[])"abc", 3);
+    check("abc".representation, 3);
+    check("abcd"w, 8);                          // wstring: 2 bytes per element
+    check([1, 2, 3], 3 * int.sizeof);           // int[]: element size counts
+
+    // rank 2 (chunked) has no known length
+    assert(makeAdapter(["abc".representation, "de".representation]).length == -1);
+    assert(makeAdapter(["abc", "de"]).length == -1);
 }

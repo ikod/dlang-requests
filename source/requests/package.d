@@ -94,6 +94,17 @@ package unittest {
     json = parseJSON(cast(string)rs.responseBody.data).object["json"].object;
     assert(json["a"].str == "b ");
     assert(json["c"].array.map!(a=>a.integer).array == [1,2,3]);
+    info("Check POST string is sent with Content-Length");
+    {
+        auto content = `{"a":"привiт"}`;
+        rs = rq.post(httpbinUrl ~ "post", content, "application/json");
+        assert(rs.code==200);
+        if (httpbinUrl != "http://httpbin.org/") {
+            auto headers = parseJSON(cast(string)rs.responseBody.data).object["headers"].object;
+            assert("transfer-encoding" !in headers);
+            assert(headers["content-length"].str == content.length.to!string);
+        }
+    }
     {
         import std.file;
         import std.path;
